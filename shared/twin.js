@@ -266,7 +266,7 @@
   /* ================= 回话 ================= */
   const CRISIS = /(不想活|想死|自杀|活着没意思|结束生命|轻生)/;
   const IDENTITY = /(你是真的|是你本人|你是谁|你是ai|你是AI|你是机器|你还活着|是不是真的你)/i;
-  function createChat(persona) {
+  function createChat(persona, opts = {}) {
     const used = new Set();
     const aLines = Object.values(persona.corpus || {}).flat().map(norm);
     const allA = { has: s => aLines.includes(s) || (s.length >= 4 && aLines.some(l => l.includes(s))) }; // 原话里截出来的片段也算 A
@@ -304,7 +304,7 @@
         '4. 不谈现实里的重大决定（钱、工作、医疗、法律、感情选择）；不说自己还活着、会回来。\n' +
         `5. 如果用户认真问你是不是真的${persona.name}，就用 TA 的口气承认：自己是照着聊天记录拼出来的。`;
     }
-    const log = [];
+    const log = (opts.log || []).slice(-24); // 上次聊过的接着用，AI 记得前面说了什么
     return {
       persona,
       async reply(text) {

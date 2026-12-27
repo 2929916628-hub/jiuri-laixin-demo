@@ -69,7 +69,7 @@ const DEFAULT_MEDIA = [
   { src: '../assets/fig/scene_playground.jpg', kind: 'img', t: '2009-07-25T18:20', cap: '小区游乐场 · 大象滑梯',
     a: { tags: ['游乐场', '滑梯', '小区', '树荫', '傍晚'], tod: '傍晚', sense: '滑梯被晒了一整天，坐上去还是温的', sound: 'playground' } },
 ];
-const SOUNDS = { // 环境音（assets/ambience，Mixkit 免费授权）；fan 是代码合成的
+export const SOUNDS = { // 环境音（assets/ambience，Mixkit 免费授权）；fan 是代码合成的
   rain: '雨声', storm: '雷雨', wind: '风声', birds: '鸟叫', summer_night: '夏夜虫鸣', summer_day: '午后的虫鸣',
   night_market: '夜市人声', canteen: '饭馆里的说话声', street: '街上的车声', waves: '海浪', stream: '流水',
   playground: '孩子们在玩', school: '教室里的声音', fire: '柴火噼啪', fan: '风扇转着',
@@ -118,7 +118,7 @@ function unlockAudio() {
 ['touchend', 'pointerup', 'click', 'keydown'].forEach((ev) => window.addEventListener(ev, unlockAudio, { capture: true, passive: true }));
 
 /* ---------- 环境音：聚焦时淡入，松开淡出 ---------- */
-const ambience = (() => {
+export const ambience = (() => {
   let cur = null;
   function fanNode(c) { // 风扇：低通的棕噪声 + 一点点电机嗡声，音量随摇头慢慢起伏
     const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0); let last = 0;
@@ -391,7 +391,7 @@ function related(a, b) {
   return s;
 }
 
-export function openComputer({ media = [], onClose } = {}) {
+export function openComputer({ media = [], onClose, onRecall } = {}) {
   const items = toItems(media);
   const layer = makeLayer('pc', `
     <div class="pc-crt">
@@ -483,6 +483,7 @@ export function openComputer({ media = [], onClose } = {}) {
   let foc = null; // { it, hold, ring: [], timer }
   function openFocus(it, fromEl, hold) {
     foc = { it, hold, ring: [], timers: [], at: performance.now() };
+    try { onRecall && onRecall(it, it.a || null); } catch (e) { console.warn('[书架] 记录失败', e); }
     // 第一次分析还没结束时先起一层很轻的风声，保证在用户这次点击里完成音频解锁；识别完再换成匹配的声音。
     if (staticHost && !it.a) ambience.play('wind');
     hint.classList.add('gone');
@@ -499,6 +500,7 @@ export function openComputer({ media = [], onClose } = {}) {
     // 感官描写和环境音：分析好了就浮现；AI 还在看的话先放一个「……」
     if (!it.a) { sense.textContent = staticHost ? '正在辨认这张照片……' : '……'; sense.classList.add('in', 'think'); }
     analyze(it).then((a) => {
+      if (a) { try { onRecall && onRecall(it, a); } catch (e) {} }
       if (!foc || foc.it !== it) return;
       sense.classList.remove('think');
       if (!a) { sense.classList.remove('in'); return; }
@@ -627,11 +629,25 @@ function moonPhoto() {
   return c.toDataURL('image/jpeg', 0.7);
 }
 
-export function openQQ({ person = '阿哲', twin = null, store, onClose } = {}) {
+export function openQQ({ person = '阿哲', twin = null, store, onClose, onUnsent, unsent = [], saved = null, onSave } = {}) {
   const moon = moonPhoto();
   // 有数字分身：旧聊天放完后，那句「正在输入」会真的说出来，之后能接着聊（每句标来源等级）
   const T = twin && window.JRLXTwin;
-  const chat = T ? T.createChat(twin) : null;
+  // 和分身聊过的（每个空间各存一份）：下次打开直接接着聊，不再从开场白重来
+  const prior = T && Array.isArray(saved) && saved.length ? saved.filter((m) => m && m.text) : null;
+  const conv = prior ? prior.slice() : [];
+  const toLog = (items) => {
+    const out = [];
+    for (const m of items) {
+      if (m.level === 'sys') continue;
+      const role = m.side === 'me' ? 'user' : 'assistant', last = out[out.length - 1];
+      if (last && last.role === role) last.content += '\n' + m.text; else out.push({ role, content: m.text });
+    }
+    while (out.length && out[0].role !== 'user') out.shift(); // 开场白不算对话的开头
+    return out;
+  };
+  const chat = T ? T.createChat(twin, { log: prior ? toLog(prior) : [] }) : null;
+  const remember = () => { try { onSave && onSave(conv.slice(-80)); } catch (e) {} };
   const script = !T || twin.source === 'preset' ? CHAT
     : (twin.history || []).filter((m) => m.text).slice(-8).map((m) => ({ side: m.side === 'me' ? 'me' : 'them', text: m.text }));
   let awake = false;
@@ -678,6 +694,7 @@ export function openQQ({ person = '阿哲', twin = null, store, onClose } = {}) 
   }
 
   (async () => {
+    if (prior) { await sleep(40); if (alive) restoreTwin(); return; } // 等下面的 LV 等定义好
     await sleep(520);
     for (const m of script) {
       if (!alive) return;
@@ -722,6 +739,33 @@ export function openQQ({ person = '阿哲', twin = null, store, onClose } = {}) 
       await sleep(260);
     }
   }
+  // 上次聊过：旧记录和聊过的话一下子都摆出来，不再一句句演一遍
+  function themNow(it) {
+    if (it.level === 'sys') { const p = document.createElement('p'); p.className = 'qq-sys'; p.textContent = it.text; list.appendChild(p); return; }
+    const r = bubble('them', esc(it.text), `lv-${it.level || 'D'}`);
+    const tag = document.createElement('span'); tag.className = `qq-lv lv-${it.level || 'D'}`; tag.textContent = `${it.level || 'D'} · ${LV[it.level || 'D'] || ''}`;
+    r.querySelector('.qq-b').after(tag);
+  }
+  function restoreTwin() {
+    for (const m of script) {
+      if (m.t) addTime(m.t);
+      if (m.kind === 'img') { const r = bubble('them', `<img class="qq-img" src="${moon}" alt="[图片]">`, 'is-img'); r.querySelector('img').addEventListener('click', () => { lb.hidden = false; lb.querySelector('img').src = moon; }); }
+      else bubble(m.side === 'me' ? 'me' : 'them', esc(m.text));
+    }
+    const p = document.createElement('p'); p.className = 'qq-sys';
+    p.innerHTML = `记录到这里断了。<br><span>下面是照着你们的聊天记录拼出来的 ${esc(twin.name)}，不是 TA 本人。每句话都标了来源。</span>`;
+    list.appendChild(p);
+    for (const m of prior) m.side === 'me' ? bubble('me', esc(m.text)) : themNow(m);
+    const lastAt = [...prior].reverse().find((m) => m.at)?.at;
+    const d = lastAt ? new Date(lastAt) : null;
+    const t = document.createElement('p'); t.className = 'qq-t';
+    t.textContent = d && !isNaN(d) ? `上次聊到这里 · ${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '上次聊到这里';
+    list.appendChild(t);
+    list.scrollTop = list.scrollHeight;
+    awake = true;
+    sub.textContent = '数字分身 · 照聊天记录拼的';
+    const inp = $('.qq-input input', layer); inp.placeholder = `和 ${twin.name} 接着说…`;
+  }
   async function wakeTwin() {
     const row = bubble('them', '<span class="qq-dots"><i></i><i></i><i></i></span>', 'is-typing');
     await sleep(2400); if (!alive) return;
@@ -731,6 +775,7 @@ export function openQQ({ person = '阿哲', twin = null, store, onClose } = {}) 
     list.appendChild(p); scrollEnd();
     await sleep(1200); if (!alive) return;
     await twinSay([twin.opening]);
+    if (twin.opening && twin.opening.text) { conv.push({ side: 'them', text: twin.opening.text, level: twin.opening.level }); remember(); }
     awake = true;
     sub.textContent = '数字分身 · 照聊天记录拼的';
     const inp = $('.qq-input input', layer); inp.placeholder = `和 ${twin.name} 说点什么…`; inp.focus({ preventScroll: true });
@@ -743,7 +788,10 @@ export function openQQ({ person = '阿哲', twin = null, store, onClose } = {}) 
     if (chat) {
       if (!awake) return;
       inp.value = ''; sfx.msgOut(); bubble('me', esc(text));
+      onUnsent && onUnsent(text, true); // 说给分身的话也收进床头柜：TA 本人没有收到
+      conv.push({ side: 'me', text, at: new Date().toISOString() }); remember();
       const items = await chat.reply(text);
+      items.forEach((it) => conv.push({ side: it.level === 'sys' ? 'sys' : 'them', text: it.text, level: it.level })); remember();
       await twinSay(items);
       return;
     }
@@ -751,11 +799,11 @@ export function openQQ({ person = '阿哲', twin = null, store, onClose } = {}) 
     sfx.msgOut();
     const r = bubble('me', esc(text), 'is-fail');
     setTimeout(() => { sfx.fail(); r.classList.add('failed'); }, 700);
-    setTimeout(() => { const p = document.createElement('p'); p.className = 'qq-sys'; p.textContent = '这句话发不出去了。但它留在这儿了。'; list.appendChild(p); scrollEnd(); }, 1500);
-    if (store) { const l = store.data.notes.phone || []; l.push({ at: new Date().toISOString(), text }); store.data.notes.phone = l; store.save(); }
+    setTimeout(() => { const p = document.createElement('p'); p.className = 'qq-sys'; p.textContent = '这句话发不出去了。它被折好，放进了床头柜的抽屉。'; list.appendChild(p); scrollEnd(); }, 1500);
+    onUnsent && onUnsent(text, false);
   });
   // 以前回过的话也在（分身模式不提这个）
-  const old = !chat && store && (store.data.notes.phone || []).slice(-3);
+  const old = !chat && unsent.filter((n) => !n.twin).slice(-3);
 
   lb.addEventListener('click', () => { lb.hidden = true; });
   layer.addEventListener('click', (e) => { if (e.target.closest('[data-close], .dv-back')) close(); });

@@ -10,7 +10,8 @@
 */
 
 import { PanoViewer, uvToAngles, RAD } from './pano.js?v=20261024b';
-import { openComputer, openQQ, warmMemories, players, registerAudioContext } from './devices.js?v=20261106e';
+import { openComputer, openQQ, warmMemories, players, registerAudioContext } from './devices.js?v=20261110b';
+import { openShelf, openDrawer, makeThumb } from './keep.js?v=20261110b';
 
 const DEG = RAD;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -100,55 +101,22 @@ const HOTSPOTS = [
     whisper: '放一首那年的歌',
   },
   {
-    id: 'drawer',
-    u: 0.638,
-    v: 0.648,
-    name: '床头柜',
-    whisper: '抽屉里有东西',
-    moment: {
-      when: '2009 · 08 · 深夜',
-      title: '抽屉最里面',
-      level: 'B',
-      source: '你说你见过这封信',
-      body: {
-        type: 'letter',
-        lines: ['阿哲：', '那天在天台，我其实听见了。', '但是我装作没听见。'],
-      },
-      half: '信纸的右半边被撕掉了。',
-      senses: [
-        ['触感', '纸的毛边'],
-        ['气味', '抽屉的木头味'],
-      ],
-      action: '把信放回去',
-      after: '抽屉合上，发出一声很轻的响。',
-    },
+    // 书架：电脑里看过的照片，洗成相纸收进最上面一格的相册（见 keep.js openShelf）
+    id: 'shelf',
+    u: 0.598,
+    v: 0.47,
+    name: '书架',
+    whisper: '最上面一格空着',
+    keep: true,
   },
   {
-    id: 'fan',
-    u: 0.775,
-    v: 0.6005,
-    name: '落地风扇',
-    whisper: '风是热的',
-    moment: {
-      when: '2009 · 07 · 下午',
-      title: '那年夏天的风',
-      level: 'A',
-      source: '原录像里的环境声',
-      body: {
-        type: 'sound',
-        note: '按下播放，是那段录像里的声音。',
-        paras: ['风扇转了一整个下午，声音盖过了电视。', '你记住的不是画面，是风。'],
-      },
-      half: '这段声音是从一段 11 秒的录像里抠出来的。',
-      senses: [
-        ['声音', '扇叶'],
-        ['气味', '晒过的凉席'],
-        ['触感', '风是热的'],
-      ],
-      action: '关掉风扇',
-      after: '声音停下来以后，蝉声才听见。',
-      onAction: () => audio.fan(0, 1.4),
-    },
+    // 床头柜：手机里发不出去的话，折成纸条放进抽屉（见 keep.js openDrawer）
+    id: 'drawer',
+    u: 0.641,
+    v: 0.664,
+    name: '床头柜',
+    whisper: '抽屉关着',
+    keep: true,
   },
   {
     id: 'mirror',
@@ -177,33 +145,6 @@ const HOTSPOTS = [
       onAction: () => {
         view.targetFov = 80 * DEG;
       },
-    },
-  },
-  {
-    id: 'guitar',
-    u: 0.6756,
-    v: 0.6317,
-    name: '木吉他',
-    whisper: '只学会一个和弦',
-    moment: {
-      when: '2009 · 夏末',
-      title: '只学会一个和弦',
-      level: 'C',
-      source: '从照片里的手势推的',
-      body: {
-        type: 'notes',
-        paras: [
-          '你会的是 Em。整个夏天，你把同一段弹了几百遍。',
-          '邻居敲过两次墙。',
-        ],
-      },
-      half: '那首歌的后半段，没有人听你弹过。',
-      senses: [
-        ['声音', '弦的余音'],
-        ['触感', '指腹的硬皮'],
-      ],
-      action: '按住弦',
-      after: '弦停下来的声音，比弹的时候长。',
     },
   },
   {
@@ -260,7 +201,7 @@ const LEVELS = {
 
 const STORE_KEY = 'jrlx.v2';
 const store = {
-  data: { opened: {}, notes: {}, light: 'dusk', visits: 0 },
+  data: { opened: {}, notes: {}, light: 'dusk', visits: 0, keep: {} },
   load() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
@@ -576,6 +517,8 @@ function buildSpots() {
     el.spots.appendChild(node);
     spots.set(hs.id, node);
   }
+  buildMarks();
+  refreshKeep();
 }
 
 /* ------------------------------------------------------------------ 循环 */
@@ -641,6 +584,7 @@ function updateSpots() {
     node.style.zIndex = String(1000 - Math.round(p.angle * 10));
     if (p.x < -80 || p.x > W + 80 || p.y < -80 || p.y > H + 80) node.style.opacity = '0';
   }
+  updateMarks(H);
 }
 
 /* ------------------------------------------------------------------ 交互 */
@@ -872,9 +816,8 @@ const GUIDE = {
   crt: '照片和视频 · 点开会想起更多，按住想起更多',
   phone: 'TA 当年的 QQ · 开了数字分身 TA 会回你',
   record: '点一下放首那年的歌，再点一下停',
-  drawer: '藏着一段小事 · 看完可以留一句',
-  guitar: '藏着一段小事',
-  fan: '藏着一段小事',
+  shelf: '电脑里看过的照片，会洗出来收进这里的相册',
+  drawer: '手机里没发出去的话，会折好放进抽屉',
   mirror: '藏着一段小事',
   lamp: '开灯 · 关灯，看看白天和夜里',
   door: '从这里离开',
@@ -905,6 +848,7 @@ function openMoment(id) {
   // 电脑、手机不再弹纸片卡片，而是推近后打开整屏的「设备」；唱片机直接放歌
   if (id === 'crt' || id === 'phone') return openDevice(hs);
   if (id === 'record') return toggleRecord(hs);
+  if (hs.keep) return openKeep(hs);
 
   ripple(hs);
   audio.paper();
@@ -938,12 +882,14 @@ function openMoment(id) {
 /* ------------------------------------------------------------------ 设备：电脑 · 手机 */
 
 // 外层 Demo 传进来的材料（表单里上传的照片 / 视频）和这封信的收件人
-const ext = { media: [], person: '', twin: null };
+const ext = { media: [], person: '', twin: null, space: '' };
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || e.data.type !== 'jrlx-room') return;
   if (e.data.action === 'leave') { stopSong(true); return; } // 外层退出房间：歌别还在后台放
   ext.media = Array.isArray(e.data.media) ? e.data.media : [];
   ext.person = e.data.person || '';
+  ext.space = e.data.space || ext.person || '';
+  refreshKeep();
   ext.twin = e.data.twin || null; // 数字分身（../shared/twin.js 生成的人设），有它手机里的人才会回话
   warmMemories(ext.media); // 电脑里的素材先在后台让 AI 看起来
 });
@@ -977,13 +923,19 @@ function openDevice(hs) {
       app.savedView = null;
     }
     tellParent({ open: false });
-    el.whisper.textContent = hs.id === 'crt' ? '屏幕暗下去了。照片还在里面。' : '手机扣回桌上，屏幕又亮了一下。';
+    const fresh = session.fresh; session.fresh = [];
+    const said = session.said; session.said = 0;
+    let line = hs.id === 'crt' ? '屏幕暗下去了。照片还在里面。' : '手机扣回桌上，屏幕又亮了一下。';
+    if (hs.id === 'crt' && fresh.length) { line = '看过的那几张，洗出来插进了书架上的相册。'; setTimeout(() => flyPrints(fresh), 900); }
+    if (hs.id === 'phone' && said) line = ext.twin ? '说给分身的话，也折好放进了床头柜的抽屉。' : '没发出去的话，折好放进了床头柜的抽屉。';
+    el.whisper.textContent = line;
     el.whisper.classList.add('show');
     setTimeout(() => el.whisper.classList.remove('show'), 5200);
+    refreshKeep();
   };
   setTimeout(() => {
-    if (hs.id === 'crt') openComputer({ media: ext.media, onClose: done });
-    else openQQ({ person: ext.person || SPACE.person, twin: ext.twin, store, onClose: done });
+    if (hs.id === 'crt') openComputer({ media: ext.media, onClose: done, onRecall: recallPhoto });
+    else openQQ({ person: ext.person || SPACE.person, twin: ext.twin, store, onClose: done, onUnsent: keepNote, unsent: keepBox().notes, saved: twinChat(), onSave: saveTwinChat });
   }, 620);
 }
 
@@ -1221,6 +1173,152 @@ function toggleLight() {
   const hs = HOTSPOTS.find((h) => h.id === 'lamp');
   hs?._syncSwitch?.();
   document.body.classList.toggle('is-night', app.mode === 'night');
+}
+
+/* ------------------------------------------------------------------ 书架 · 床头柜：接住电脑和手机留下的东西 */
+
+// 每个空间（每封信）各有一份：相册里的照片、抽屉里的纸条
+const session = { fresh: [], said: 0 };
+function keepBox() {
+  const k = ext.space || 'default';
+  const all = (store.data.keep ||= {});
+  const b = (all[k] ||= { photos: [], notes: [], seen: {} });
+  b.photos ||= []; b.notes ||= []; b.seen ||= {};
+  return b;
+}
+function saveKeep() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(store.data)); return; } catch (e) {}
+  // 存满了：先把有原图地址的照片小图丢掉（原图照样能看）
+  for (const b of Object.values(store.data.keep || {})) for (const p of b.photos) {
+    if (p.thumb && p.src) { delete p.thumb; try { localStorage.setItem(STORE_KEY, JSON.stringify(store.data)); return; } catch (e) {} }
+  }
+  console.warn('[书架] 本机存不下了');
+}
+const mediaKey = (it) => (String(it.src || '').startsWith('blob:') ? `f:${it.name || ''}:${it.lastModified || ''}` : String(it.src || ''));
+// 电脑里点开 / 按住看过一张：洗成相纸。分析（感官描写、环境音）晚到也补上
+function recallPhoto(it, a) {
+  const b = keepBox(), key = mediaKey(it), now = new Date().toISOString();
+  let p = b.photos.find((x) => x.key === key);
+  if (!p) {
+    p = { key, src: String(it.src || '').startsWith('blob:') ? '' : it.src, kind: it.kind, cap: it.cap || '', date: it.date || '', at: now, seen: [now] };
+    b.photos.push(p); session.fresh.push(p);
+    makeThumb(it).then((t) => { if (t) { p.thumb = t; saveKeep(); refreshKeep(); } });
+  } else if (!a) {
+    const last = p.seen[p.seen.length - 1] || '';
+    if (last.slice(0, 10) !== now.slice(0, 10)) p.seen.push(now); // 同一天看几次只记一次
+    if (p.seen.length > 6) p.seen.splice(1, p.seen.length - 6);
+  }
+  if (a) p.a = { tags: a.tags || [], tod: a.tod || '', sense: a.sense || '', sound: a.sound || '', ai: !!a.ai };
+  saveKeep();
+}
+// 和数字分身聊过的：按空间存，分身换了（重新上传聊天记录）就从头开始
+const twinSig = () => (ext.twin ? [ext.twin.name, ext.twin.source || '', (ext.twin.history || []).length].join('|') : '');
+function twinChat() {
+  const c = keepBox().twin;
+  return c && c.sig === twinSig() ? c.items : null;
+}
+function saveTwinChat(items) {
+  if (!ext.twin) return;
+  keepBox().twin = { sig: twinSig(), items };
+  saveKeep();
+}
+// 手机里发不出去的一句（分身模式：说给分身的一句）
+function keepNote(text, twin) {
+  const b = keepBox();
+  b.notes.push({ at: new Date().toISOString(), text, twin: !!twin });
+  if (b.notes.length > 30) b.notes.splice(0, b.notes.length - 30);
+  session.said++;
+  saveKeep();
+}
+
+function openKeep(hs) {
+  if (app.phase !== 'roam') return;
+  hideGuide();
+  ripple(hs); audio.paper();
+  app.hovered = null; app.phase = 'device'; app.openId = hs.id;
+  app.savedView = { yaw: view.targetYaw, pitch: view.targetPitch, fov: view.targetFov };
+  view.targetYaw = nearestAngle(view.yaw, hs.az * DEG);
+  view.targetPitch = hs.elev * DEG;
+  view.targetFov = 34 * DEG;
+  store.data.opened[hs.id] = (store.data.opened[hs.id] || 0) + 1; store.save();
+  el.whisper.classList.remove('show');
+  tellParent({ open: true });
+  const person = ext.person || SPACE.person;
+  const done = () => {
+    app.phase = 'roam'; app.openId = null;
+    if (app.savedView) { view.targetYaw = app.savedView.yaw; view.targetPitch = app.savedView.pitch; view.targetFov = app.savedView.fov; app.savedView = null; }
+    tellParent({ open: false });
+    whisper(hs.id === 'shelf' ? '相册插回了书架最上面一格。' : '抽屉合上，发出一声很轻的响。', 4600);
+    refreshKeep();
+  };
+  setTimeout(() => {
+    if (hs.id === 'shelf') openShelf({ box: keepBox(), person, history: (ext.twin && ext.twin.history) || [], save: saveKeep, onClose: done });
+    else openDrawer({ box: keepBox(), person, save: saveKeep, onClose: done });
+  }, 560);
+}
+
+// 房间里看得见的变化：书架最上面一格立着几张相纸；抽屉缝里露出一个纸角
+const MARKS = {
+  shelf: { u: 0.6125, v: 0.396, size: 0.0052, cls: 'mk-prints' }, // size：一张相纸宽多少（占全景宽度的比例）
+  drawer: { u: 0.6405, v: 0.6575, size: 0.0042, cls: 'mk-corner' },
+};
+const marks = new Map();
+function buildMarks() {
+  const wrap = document.createElement('div'); wrap.className = 'marks'; wrap.setAttribute('aria-hidden', 'true');
+  el.spots.before(wrap);
+  for (const [id, m] of Object.entries(MARKS)) {
+    const a = uvToAngles(m.u, m.v); m.az = a.az; m.elev = a.elev;
+    const node = document.createElement('div'); node.className = `mark ${m.cls}`; node.style.opacity = '0';
+    wrap.appendChild(node); marks.set(id, node);
+  }
+}
+function updateMarks(H) {
+  const f = (H / 2) / Math.tan(view.fov / 2); // 每弧度多少像素
+  for (const [id, m] of Object.entries(MARKS)) {
+    const node = marks.get(id); if (!node || !node.dataset.on) continue;
+    const p = viewer.project(m.az, m.elev);
+    node.style.opacity = p.depth > 0.15 && p.angle < 70 ? '1' : '0';
+    node.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
+    node.style.setProperty('--s', (m.size * Math.PI * 2 * f).toFixed(2));
+  }
+}
+const cssUrl = (u) => `url('${String(u || '').replace(/'/g, '%27')}')`;
+function refreshKeep() {
+  if (!spots.size) return;
+  const b = keepBox();
+  const set = (id, text) => { const i = spots.get(id)?.querySelector('.spot-label i'); if (i) i.textContent = text; };
+  const newP = b.photos.length - (b.seen.photos || 0), newN = b.notes.length - (b.seen.notes || 0);
+  set('shelf', !b.photos.length ? '最上面一格空着' : newP > 0 ? '相册里多了几张' : '那本相册');
+  set('drawer', !b.notes.length ? '抽屉关着' : newN > 0 ? '抽屉没关严' : '抽屉里有几张纸条');
+  spots.get('shelf')?.classList.toggle('is-first', newP > 0);
+  spots.get('drawer')?.classList.toggle('is-first', newN > 0);
+  const mp = marks.get('shelf'), md = marks.get('drawer');
+  if (mp) {
+    const last = b.photos.slice(-3);
+    mp.dataset.on = last.length ? '1' : '';
+    if (!last.length) mp.style.opacity = '0';
+    mp.innerHTML = last.map((p, k) => `<i style="left:calc(var(--s) * ${(k * 0.62 - 0.4).toFixed(2)}px);transform:rotate(${[-7, 2, 9][k]}deg);background-image:${cssUrl(p.thumb || p.src)}"></i>`).join('');
+  }
+  if (md) { md.dataset.on = b.notes.length ? '1' : ''; if (!b.notes.length) md.style.opacity = '0'; md.innerHTML = b.notes.length ? '<i></i>' : ''; }
+}
+// 电脑关掉后：刚看过的那几张，一张张从屏幕飞到书架上
+function flyPrints(list) {
+  const from = HOTSPOTS.find((h) => h.id === 'crt');
+  if (!from || app.phase !== 'roam') return;
+  const rect = el.canvas.getBoundingClientRect();
+  const m = MARKS.shelf, q = viewer.project(m.az, m.elev), p = viewer.project(from.az, from.elev);
+  if (q.depth <= 0.15 || p.depth <= 0.15) return;
+  list.slice(-3).forEach((ph, k) => setTimeout(() => {
+    const d = document.createElement('div'); d.className = 'fly-print';
+    if (ph.thumb || ph.src) d.style.backgroundImage = cssUrl(ph.thumb || ph.src);
+    document.getElementById('app').appendChild(d);
+    const x0 = rect.left + p.x, y0 = rect.top + p.y, x1 = rect.left + q.x, y1 = rect.top + q.y;
+    d.animate([
+      { transform: `translate(${x0}px, ${y0}px) scale(.3) rotate(-10deg)`, opacity: 0 },
+      { transform: `translate(${(x0 + x1) / 2}px, ${Math.min(y0, y1) - 60}px) scale(1) rotate(6deg)`, opacity: 1, offset: 0.45 },
+      { transform: `translate(${x1}px, ${y1}px) scale(.25) rotate(0deg)`, opacity: 0.2 },
+    ], { duration: 1100, easing: 'cubic-bezier(.4,.1,.3,1)', fill: 'forwards' }).finished.then(() => d.remove());
+  }, k * 260));
 }
 
 /* ------------------------------------------------------------------ 离开 */

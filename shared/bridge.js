@@ -30,7 +30,7 @@
   };
 
   let state = null;
-  const readyCbs = [], enterCbs = [];
+  const readyCbs = [], enterCbs = [], syncCbs = [];
   const send = (action, data) => { if (embedded) parent.postMessage({ type: 'jrlx-part', part, action, ...data }, location.origin); };
   const setState = s => {
     state = Object.freeze({ person: { ...MOCK.person, ...(s.person || {}) }, letters: s.letters || MOCK.letters, media: s.media || [] });
@@ -40,6 +40,7 @@
   addEventListener('message', e => {
     if (e.origin !== location.origin || !e.data || e.data.type !== 'jrlx-shell') return;
     if (e.data.action === 'init') setState(e.data.state || {});
+    if (e.data.action === 'sync') { if (e.data.state) setState(e.data.state); syncCbs.forEach(cb => cb(state)); }
     if (e.data.action === 'enter') { if (e.data.state) setState(e.data.state); enterCbs.forEach(cb => cb(state)); }
   });
 
@@ -73,6 +74,7 @@
     get state() { return state; },
     ready(cb) { state ? cb(state) : readyCbs.push(cb); },
     onEnter(cb) { enterCbs.push(cb); },
+    onSync(cb) { syncCbs.push(cb); },
     go(to) {
       if (!TARGETS.includes(to)) return console.warn('[JRLX] go() 只能跳到：' + TARGETS.join(' / '));
       embedded ? send('go', { to }) : soloLogMsg('（独立预览）这里会跳到：' + to);

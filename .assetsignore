@@ -1,3 +1,10 @@
 server
+functions
+.wrangler
 __pycache__
 *.pyc
+_serve.py
+_ai_setup.py
+配置AI.cmd
+启动预览.cmd
+启动预览.command

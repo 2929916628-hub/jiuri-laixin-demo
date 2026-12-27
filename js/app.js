@@ -766,7 +766,8 @@
       delete L.fresh; delete editing.twin;
       Object.assign(editing, L);
       buildWheel(); renderWheel();
-      saveSpace(editing, extra);
+      syncParts();
+      saveSpace(editing, extra).then(syncParts);
       state.busy = false;
       await go('letters', 'sheetdown');
       toast('改好了，这个空间已经更新');
@@ -779,7 +780,8 @@
     setTimeout(() => Sound.unfold(), 350); setTimeout(() => Sound.crack(), 820);
     await sleep(1500);
     addLetter(L);
-    saveSpace(L, extra);
+    syncParts();
+    saveSpace(L, extra).then(syncParts);
     state.hasLetters = true;
     state.busy = false;
     await go('letters', 'fade');
@@ -816,6 +818,7 @@
     const at = Math.min(3, keep.length);
     letters.splice(0, letters.length, ...keep.slice(0, at), ...mine.reverse(), ...keep.slice(at));
     unflip(); buildWheel(); p = at; renderWheel();
+    syncParts();
   }
 
   /* ================= 信件滚轮 ================= */
@@ -1116,7 +1119,7 @@
     veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, easing: 'ease-out', fill: 'forwards' });
     requestAnimationFrame(() => roomPh.classList.add('clear')); // 模糊 → 清晰
     if (IS_FILE) { setTimeout(() => toast('能转的全景房间要用「启动预览.cmd」打开', 3200), 900); return; }
-    if (!roomFrame.src) roomFrame.src = 'room/index.html?v=20261024b';
+    if (!roomFrame.src) roomFrame.src = 'room/index.html?v=20261110a';
     else { setTimeout(onRoomReady, 500); sendRoomInfo(); }
   }
   function onRoomReady() { roomFrame.classList.add('ready'); setTimeout(() => roomPh.classList.add('gone'), 700); }
@@ -1128,7 +1131,7 @@
     // 刚上传的是 File；从存档恢复的是服务端引用 { url, type, name }
     mediaUrls = (l.media || []).map(f => f instanceof Blob ? { url: URL.createObjectURL(f), type: f.type, name: f.name, lastModified: f.lastModified } : { url: f.url, type: f.type, name: f.name });
     const person = l.twin ? l.twin.name : (l.to || '').replace(/^给\s*/, '');
-    try { roomFrame.contentWindow.postMessage({ type: 'jrlx-room', person, media: mediaUrls, twin: l.twin || null }, location.origin); } catch (e) {}
+    try { roomFrame.contentWindow.postMessage({ type: 'jrlx-room', person, space: l.id || l.to || '', media: mediaUrls, twin: l.twin || null }, location.origin); } catch (e) {}
   }
   roomFrame.addEventListener('load', () => { sendRoomInfo(); setTimeout(onRoomReady, 300); });
   addEventListener('message', e => {
@@ -1181,6 +1184,15 @@
   const partFrames = Object.fromEntries($$('.part-frame').map(f => [f.dataset.part, f]));
   const fileUrls = new WeakMap();                         // 同一个 File 只建一次 blob 地址，各部分共用
   const blobUrl = f => { if (!fileUrls.has(f)) fileUrls.set(f, URL.createObjectURL(f)); return fileUrls.get(f); };
+  const mediaUrl = f => {
+    if (!f) return '';
+    if (f instanceof Blob) return blobUrl(f);
+    return typeof f.url === 'string' ? f.url : '';
+  };
+  const mapImages = list => (list || [])
+    .filter(f => f && String(f.type || '').startsWith('image/'))
+    .map(f => ({ url: mediaUrl(f), type: f.type || 'image/jpeg', name: f.name || '' }))
+    .filter(f => f.url);
   function sharedState() {
     const d = data[state.kind] || {}, opened = letters[openedIdx];
     const files = [...(d.media || []), ...(d.chat || [])];
@@ -1191,13 +1203,27 @@
         relation: d.relation || '', period: d.period || '', gender: d.gender || '', birthday: d.bday || '',
         impression: d.impression || d.review || '',
       },
-      letters: letters.map(l => ({ to: l.to, addr: l.addr, subj: l.subj })),
-      media: files.map(f => ({ url: blobUrl(f), type: f.type, name: f.name })),
+      letters: letters.map(l => ({
+        id: l.id || '',
+        to: l.to,
+        addr: l.addr || '',
+        subj: l.subj || '',
+        isCustom: Boolean(l.id || l.kind),
+        media: mapImages(l.media),
+      })),
+      media: mapImages(files),
     };
   }
   const toPart = (name, action) => {
     const f = partFrames[name];
+    if (!f || !f.contentWindow) return;
     try { f.contentWindow.postMessage({ type: 'jrlx-shell', action, state: sharedState() }, location.origin); } catch (e) {}
+  };
+  const syncParts = () => {
+    Object.keys(PART_VIEW).forEach(name => {
+      const f = partFrames[name];
+      if (f && f.classList.contains('ready')) toPart(name, 'sync');
+    });
   };
   // 首屏的图下完：放开其余页面的图，再过一会儿在后台先把定制 / 我的加载好，点进去不用再等
   function warmUp() {
